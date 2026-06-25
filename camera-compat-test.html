@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera API Compatibility Test</title>
+<style>
+  body { font-family: -apple-system, Roboto, Arial, sans-serif; margin: 0; padding: 16px; background: #f4f5f7; color: #1a1a1a; }
+  h1 { font-size: 18px; margin-bottom: 4px; }
+  p.sub { color: #666; font-size: 13px; margin-top: 0; margin-bottom: 16px; }
+  .card { background: #fff; border-radius: 10px; padding: 14px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #eee; font-size: 14px; }
+  .row:last-child { border-bottom: none; }
+  .label { flex: 1; padding-right: 8px; }
+  .val { font-weight: 600; white-space: nowrap; }
+  .ok { color: #1a7f37; }
+  .fail { color: #c4262e; }
+  .warn { color: #b8860b; }
+  button { width: 100%; padding: 14px; font-size: 16px; font-weight: 600; border: none; border-radius: 8px; background: #002d72; color: #fff; margin-top: 8px; }
+  button:active { opacity: 0.85; }
+  #video { width: 100%; border-radius: 10px; background: #000; margin-top: 10px; display: none; max-height: 280px; object-fit: cover; }
+  .small { font-size: 12px; color: #888; word-break: break-all; }
+  .section-title { font-size: 13px; font-weight: 700; color: #002d72; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px; }
+  #log { font-family: monospace; font-size: 12px; background: #111; color: #0f0; padding: 10px; border-radius: 8px; max-height: 160px; overflow-y: auto; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+
+<h1>📷 Camera API Compatibility Test</h1>
+<p class="sub">Buka halaman ini di Mi Browser dan UC Browser untuk membandingkan hasilnya. Tidak ada data yang dikirim ke server — semua berjalan lokal di browser.</p>
+
+<div class="card">
+  <div class="section-title">Browser / Device Info</div>
+  <div class="row"><div class="label">User Agent</div></div>
+  <div class="small" id="ua"></div>
+</div>
+
+<div class="card">
+  <div class="section-title">API Support Check</div>
+  <div id="apiResults"></div>
+</div>
+
+<div class="card">
+  <div class="section-title">Camera Devices Detected</div>
+  <div id="deviceResults">Klik tombol di bawah untuk cek (butuh izin kamera).</div>
+</div>
+
+<div class="card">
+  <div class="section-title">Live Camera Test</div>
+  <button id="testBtn">▶ Test Akses Kamera</button>
+  <video id="video" autoplay playsinline muted></video>
+  <div id="cameraStatus" class="small" style="margin-top:8px;"></div>
+</div>
+
+<div class="card">
+  <div class="section-title">Activity Log</div>
+  <div id="log"></div>
+</div>
+
+<script>
+const logEl = document.getElementById('log');
+function log(msg) {
+  const time = new Date().toLocaleTimeString();
+  logEl.textContent += `[${time}] ${msg}\n`;
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+document.getElementById('ua').textContent = navigator.userAgent;
+log('Page loaded. UA captured.');
+
+// --- API Support Checks ---
+const apiResultsEl = document.getElementById('apiResults');
+function row(label, ok, detail) {
+  const cls = ok === true ? 'ok' : ok === false ? 'fail' : 'warn';
+  const txt = ok === true ? '✅ Supported' : ok === false ? '❌ Not Supported' : '⚠️ ' + detail;
+  return `<div class="row"><div class="label">${label}</div><div class="val ${cls}">${txt}</div></div>`;
+}
+
+let html = '';
+const hasMediaDevices = !!(navigator.mediaDevices);
+html += row('navigator.mediaDevices', hasMediaDevices);
+
+const hasGetUserMedia = hasMediaDevices && !!(navigator.mediaDevices.getUserMedia);
+html += row('mediaDevices.getUserMedia', hasGetUserMedia);
+
+const hasLegacyGUM = !!(navigator.getUserMedia || navigator.webkitGetUserMedia || navigator.mozGetUserMedia);
+html += row('Legacy getUserMedia (fallback)', hasLegacyGUM, hasLegacyGUM ? '' : 'Tidak ada fallback lama');
+
+const hasEnumerate = hasMediaDevices && !!(navigator.mediaDevices.enumerateDevices);
+html += row('enumerateDevices()', hasEnumerate);
+
+const isSecureContext = window.isSecureContext;
+html += row('Secure Context (HTTPS)', isSecureContext);
+
+const hasPermissionsAPI = !!(navigator.permissions && navigator.permissions.query);
+html += row('Permissions API', hasPermissionsAPI, hasPermissionsAPI ? '' : 'Tidak bisa cek status izin sebelum prompt');
+
+apiResultsEl.innerHTML = html;
+log('API support checks complete.');
+
+if (!hasGetUserMedia && hasLegacyGUM) {
+  log('PERINGATAN: Hanya legacy getUserMedia tersedia. SDK modern kemungkinan akan gagal tanpa polyfill.');
+}
+if (!isSecureContext) {
+  log('PERINGATAN: Bukan secure context — getUserMedia bisa diblokir total oleh browser.');
+}
+
+// --- Device Enumeration ---
+const deviceResultsEl = document.getElementById('deviceResults');
+async function listDevices() {
+  if (!hasEnumerate) {
+    deviceResultsEl.innerHTML = '<span class="fail">enumerateDevices tidak didukung di browser ini.</span>';
+    return;
+  }
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const cams = devices.filter(d => d.kind === 'videoinput');
+    if (cams.length === 0) {
+      deviceResultsEl.innerHTML = '<span class="warn">0 kamera terdeteksi (mungkin perlu izin dulu — coba tombol test di bawah, lalu refresh).</span>';
+      log('0 video input devices found before permission grant.');
+    } else {
+      deviceResultsEl.innerHTML = cams.map((c, i) =>
+        `<div class="row"><div class="label">Camera ${i+1}</div><div class="val">${c.label || '(label hidden - no permission yet)'}</div></div>`
+      ).join('');
+      log(`${cams.length} video input device(s) found.`);
+    }
+  } catch (e) {
+    deviceResultsEl.innerHTML = `<span class="fail">Error: ${e.message}</span>`;
+    log('enumerateDevices error: ' + e.message);
+  }
+}
+listDevices();
+
+// --- Live Camera Test ---
+const video = document.getElementById('video');
+const statusEl = document.getElementById('cameraStatus');
+let currentStream = null;
+
+document.getElementById('testBtn').addEventListener('click', async () => {
+  statusEl.textContent = 'Meminta izin kamera...';
+  statusEl.className = 'small warn';
+  log('Requesting getUserMedia with facingMode: user...');
+
+  const getUM = (navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
+    ? (c) => navigator.mediaDevices.getUserMedia(c)
+    : (navigator.getUserMedia || navigator.webkitGetUserMedia || navigator.mozGetUserMedia)
+      ? (c) => new Promise((res, rej) => (navigator.getUserMedia || navigator.webkitGetUserMedia || navigator.mozGetUserMedia).call(navigator, c, res, rej))
+      : null;
+
+  if (!getUM) {
+    statusEl.textContent = '❌ Tidak ada API getUserMedia sama sekali di browser ini.';
+    statusEl.className = 'small fail';
+    log('FAIL: No getUserMedia API available at all.');
+    return;
+  }
+
+  try {
+    const stream = await getUM({ video: { facingMode: 'user' }, audio: false });
+    currentStream = stream;
+    video.srcObject = stream;
+    video.style.display = 'block';
+    const track = stream.getVideoTracks()[0];
+    const settings = track.getSettings ? track.getSettings() : {};
+    statusEl.innerHTML = `✅ Kamera aktif.<br>Track label: ${track.label || '(no label)'}<br>Settings: ${JSON.stringify(settings)}`;
+    statusEl.className = 'small ok';
+    log('SUCCESS: Camera stream acquired. Settings: ' + JSON.stringify(settings));
+    listDevices(); // refresh now that we have permission/labels
+  } catch (e) {
+    statusEl.textContent = `❌ Gagal: ${e.name} - ${e.message}`;
+    statusEl.className = 'small fail';
+    log(`FAIL: ${e.name} - ${e.message}`);
+    if (e.name === 'NotAllowedError') {
+      log('Hint: User menolak izin, ATAU sistem (MIUI/UC permission layer) memblokir sebelum prompt browser muncul.');
+    }
+    if (e.name === 'OverconstrainedError') {
+      log('Hint: facingMode constraint tidak didukung oleh device/browser ini.');
+    }
+    if (e.name === 'NotFoundError') {
+      log('Hint: Tidak ada kamera yang cocok ditemukan.');
+    }
+  }
+});
+</script>
+
+</body>
+</html>
